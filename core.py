@@ -73,6 +73,7 @@ def init():
         CREATE TABLE IF NOT EXISTS oauth_states(state TEXT PRIMARY KEY,org INTEGER REFERENCES orgs(id),user INTEGER REFERENCES users(id),account INTEGER REFERENCES accounts(id),expires INTEGER);
         CREATE TABLE IF NOT EXISTS channels(id INTEGER PRIMARY KEY,org INTEGER NOT NULL REFERENCES orgs(id),advertiser INTEGER NOT NULL REFERENCES advertisers(id),account INTEGER NOT NULL REFERENCES accounts(id),platform TEXT NOT NULL,name TEXT NOT NULL,external TEXT NOT NULL,menu TEXT NOT NULL DEFAULT '',evidence TEXT NOT NULL,daily INTEGER NOT NULL DEFAULT 1,active INTEGER NOT NULL DEFAULT 1,UNIQUE(org,advertiser,platform,external,menu));
         CREATE TABLE IF NOT EXISTS campaigns(id INTEGER PRIMARY KEY,org INTEGER NOT NULL REFERENCES orgs(id),advertiser INTEGER NOT NULL REFERENCES advertisers(id),title TEXT NOT NULL,body TEXT NOT NULL,scheduled INTEGER NOT NULL,mode TEXT NOT NULL CHECK(mode IN ('test','live')),state TEXT NOT NULL DEFAULT 'draft',creator INTEGER REFERENCES users(id),approver INTEGER REFERENCES users(id),created INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS campaign_images(campaign INTEGER NOT NULL REFERENCES campaigns(id), position INTEGER NOT NULL, mime TEXT NOT NULL, data BLOB NOT NULL, PRIMARY KEY(campaign,position));
         CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY,org INTEGER NOT NULL REFERENCES orgs(id),campaign INTEGER NOT NULL REFERENCES campaigns(id),channel INTEGER NOT NULL REFERENCES channels(id),fingerprint TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'draft',started INTEGER,finished INTEGER,result TEXT NOT NULL DEFAULT '',url TEXT NOT NULL DEFAULT '',UNIQUE(campaign,channel));
         CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,org INTEGER REFERENCES orgs(id),actor INTEGER REFERENCES users(id),action TEXT NOT NULL,detail TEXT NOT NULL,at INTEGER NOT NULL);
         """)
@@ -143,11 +144,26 @@ def band_bands(secret):
     data=request_json("https://openapi.band.us/v2.1/bands",{"access_token":secret["access_token"]},method="GET")
     if data.get("result_code")!=1:raise APIError("밴드 목록 조회 실패. 앱 권한과 토큰 확인이 필요합니다.")
     return data.get("result_data",{}).get("bands",[])
-def post_cafe(target,secret,title,body):
+def post_cafe(target,secret,title,body,images=()):
     # Applying URL encoding twice matches the official Java example.
     body=html.escape(body).replace("\n","<br>")
     params={"subject":quote_plus(title),"content":quote_plus(body),"openyn":"false","searchopen":"false"}
-    data=request_json(f"https://openapi.naver.com/v1/cafe/{target['external']}/menu/{target['menu']}/articles",params,{"Authorization":"Bearer "+secret["access_token"]})
+    endpoint=f"https://openapi.naver.com/v1/cafe/{target['external']}/menu/{target['menu']}/articles"
+    headers={"Authorization":"Bearer "+secret["access_token"]}
+    if images:
+        if DEMO:raise APIError("데모 외부 호출 차단")
+        boundary=secrets.token_hex(24); chunks=[]
+        for k,v in params.items():
+            chunks.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode())
+        for i,img in enumerate(images):
+            ext='jpg' if img['mime']=='image/jpeg' else 'png'
+            chunks.extend([f'--{boundary}\r\nContent-Disposition: form-data; name="image"; filename="photo{i}.{ext}"\r\nContent-Type: {img["mime"]}\r\n\r\n'.encode(),img['data'],b'\r\n'])
+        chunks.append(f'--{boundary}--\r\n'.encode());headers['Content-Type']='multipart/form-data; boundary='+boundary
+        try:
+            with urlopen(Request(endpoint,data=b''.join(chunks),headers=headers),timeout=45) as resp:data=json.loads(resp.read(1024*1024))
+        except HTTPError as e:raise APIError(f"카페 이미지 발행 HTTP {e.code}",unknown=e.code>=500)
+        except (URLError,TimeoutError,OSError,ValueError):raise APIError("이미지 발행 결과 확인 필요",unknown=True)
+    else:data=request_json(endpoint,params,headers)
     m=data.get("message",{})
     result=m.get("result",{})
     if str(m.get("status"))!="200" or not result.get("articleId"):raise APIError("카페 글쓰기 응답에서 성공을 확인하지 못했습니다. 게시판 권한 및 결과 확인 필요.",unknown=True)
@@ -166,7 +182,7 @@ def day_bounds():
 def run_job():
     with db() as c:
         c.execute("BEGIN IMMEDIATE")
-        j=one(c,"""SELECT j.id,j.org,j.channel,j.fingerprint,c.title,c.body,c.mode,c.scheduled, t.active AS target_active,t.platform,t.external,t.menu,t.daily,t.evidence,t.account,a.secret,a.provider_fp,a.active AS account_active,o.active AS org_active,o.live,adv.active AS advertiser_active
+        j=one(c,"""SELECT j.id,j.org,j.channel,j.campaign,j.fingerprint,c.title,c.body,c.mode,c.scheduled, t.active AS target_active,t.platform,t.external,t.menu,t.daily,t.evidence,t.account,a.secret,a.provider_fp,a.active AS account_active,o.active AS org_active,o.live,adv.active AS advertiser_active
         FROM jobs j JOIN campaigns c ON c.id=j.campaign AND c.org=j.org JOIN channels t ON t.id=j.channel AND t.org=j.org
         JOIN accounts a ON a.id=t.account AND a.org=j.org JOIN orgs o ON o.id=j.org JOIN advertisers adv ON adv.id=c.advertiser AND adv.org=j.org
         WHERE j.status='queued' AND c.state='approved' AND c.scheduled<=? ORDER BY c.scheduled,j.id LIMIT 1""",(now(),))
@@ -203,7 +219,8 @@ def run_job():
             if updated!=secret:
                 if naver_identity(updated)!=j["provider_fp"]:raise APIError("갱신 토큰의 계정 식별자가 일치하지 않습니다. 발행을 중지했습니다.")
                 with db() as c:c.execute("UPDATE accounts SET secret=? WHERE id=? AND org=?",(encrypt(updated),j["account"],j["org"]))
-            result,url=post_cafe(j,updated,j["title"],j["body"])
+            with db() as c:images=rows(c,"SELECT mime,data FROM campaign_images WHERE campaign=? ORDER BY position",(j["campaign"],))
+            result,url=post_cafe(j,updated,j["title"],j["body"],images)
         elif j["platform"]=="band":
             if not secret.get("access_token"):raise APIError("밴드 연결 필요")
             result,url=post_band(j,secret,j["title"],j["body"])

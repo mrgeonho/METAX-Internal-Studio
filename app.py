@@ -1,3 +1,6 @@
+from email.parser import BytesParser
+from email.policy import default as email_policy
+from PIL import Image
 import csv, io, sys, threading, webbrowser, getpass, time, re, secrets, html, json, os
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -34,8 +37,8 @@ def layout(title,description,body,user=None,active="",msg=""):
         if isinstance(user,dict) and user.get("is_platform",False):links.append(("/agencies","▦","대행사 관리"))
         links.append(("/profile","◎","내 계정"))
         def nav(i):return f'<a href="{i[0]}" class="{"active" if i[0]==active else ""}"><span class="ico">{i[1]}</span>{i[2]}</a>'
-        content='<div class="shell"><aside class="sidebar">'+brand+'<nav class="nav">'+''.join(map(nav,links))+'</nav><div class="sidebottom">META X MARKETING<br>Internal Studio · V1.4<br>공식 API 기반 운영</div></aside><main class="main"><header class="topbar"><div class="heading"><h1>'+h(title)+'</h1><p>'+h(description)+'</p></div><div class="account"><span class="chip green">'+h(user["orgname"] or "METAX 총괄")+'</span><span>'+h(user["username"])+' · '+h("총괄 관리자" if isinstance(user,dict) and user.get("is_platform") else ROLES[user["role"]])+'</span>'+form(user,"/logout",'<button class="secondary">로그아웃</button>')+'</div></header>'+notice(msg,"warn")+body+'<p class="foot">METAX Community Studio · 예약 시간 KST · 비공식 매크로/자동 가입 미지원</p></main></div>'
-    return '<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+h(title)+' | METAX</title><link rel="stylesheet" href="/style.css"></head><body>'+content+'</body></html>'
+        content='<div class="shell"><aside class="sidebar">'+brand+'<nav class="nav">'+''.join(map(nav,links))+'</nav><div class="sidebottom">META X MARKETING<br>Internal Studio · V1.5.1<br>공식 API 기반 운영</div></aside><main class="main"><header class="topbar"><div class="heading"><h1>'+h(title)+'</h1><p>'+h(description)+'</p></div><div class="account"><span class="chip green">'+h(user["orgname"] or "METAX 총괄")+'</span><span>'+h(user["username"])+' · '+h("총괄 관리자" if isinstance(user,dict) and user.get("is_platform") else ROLES[user["role"]])+'</span>'+form(user,"/logout",'<button class="secondary">로그아웃</button>')+'</div></header>'+notice(msg,"warn")+body+'<p class="foot">METAX Community Studio · 예약 시간 KST · 비공식 매크로/자동 가입 미지원</p></main></div>'
+    return '<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+h(title)+' | METAX</title><link rel="stylesheet" href="/style.css"><script src="/editor.js?v=151" defer></script></head><body>'+content+'</body></html>'
 def hidden(k,v):return f'<input type="hidden" name="{h(k)}" value="{h(v)}">'
 def form(u,url,body):return '<form method="post" action="'+h(url)+'">'+hidden("csrf",u["csrf"])+body+'</form>'
 def action(u,url,id,label,cls="secondary"):return form(u,url,hidden("id",id)+f'<button class="{h(cls)}">{h(label)}</button>')
@@ -135,8 +138,8 @@ def campaigns(c,u,q):
             check=''.join(f'<label class="checkrow"><input name="channel" value="{x["id"]}" type="checkbox"><span class="details">{h(x["name"])}<small>{h(PLATS[x["platform"]])} · 발행 계정: {h(x["account_name"])} · {h(x["evidence"])}</small></span><span class="chip green">허용 확인</span></label>' for x in tt) or '<div class="empty">승인 채널을 먼저 등록하세요.</div>'
             selector='<form method="get" action="/campaigns"><div class="inline"><div class="grow">'+select("광고주 선택","adv",[(x["id"],x["name"]) for x in aa],selected)+'</div><button class="secondary">선택</button></div></form>'
             when=datetime.fromtimestamp(now()+180,KST).strftime("%Y-%m-%dT%H:%M")
-            compose=hidden("advertiser",selected)+'<div class="columns">'+card("새 캠페인",'<p class="sub">광고주: '+h(adv["name"])+'</p>'+field("게시글 제목","title")+textarea("게시글 내용","body",placeholder="게시할 문구와 링크를 입력하세요.")+'<p class="sub">V1은 텍스트·링크 발행만 지원합니다. 이미지는 후속 버전에서 검증합니다.</p>')+'<div>'+card("배포 대상",check)+card("예약 설정",field("예약 일시 (KST)","scheduled",when,"datetime-local")+select("발행 방식","mode",[("test","모의 발행 (기본)"),("live","실발행 · 관리자 승인 필요")])+'<div class="actions"><button>승인 요청 / 저장</button></div>')+'</div></div>'
-            body=card("캠페인 작성",selector)+form(u,"/campaign/new",compose)+body
+            compose=hidden("advertiser",selected)+'<div class="columns">'+card("새 캠페인",'<p class="sub">광고주: '+h(adv["name"])+'</p>'+field("게시글 제목","title")+'<div class="editor-toolbar"><button type="button" id="photo-button">▧ 사진</button><button type="button" id="link-button">↗ 링크</button><span>본문 작성</span></div>'+textarea("게시글 내용","body",placeholder="내용을 입력해주세요") + '<div class="photo-zone"><label for="photos">사진 첨부 · JPG / PNG · 최대 30장, 합계 30MB</label><input id="photos" name="photos" type="file" accept="image/jpeg,image/png" multiple><div id="photo-preview"></div><p class="sub">카페 전용 사진 첨부 · 본문 내 위치는 네이버에서 결정합니다.</p></div>')+'<div>'+card("배포 대상",check)+card("예약 설정",field("예약 일시 (KST)","scheduled",when,"datetime-local")+select("발행 방식","mode",[("test","모의 발행 (기본)"),("live","실발행 · 관리자 승인 필요")])+'<div class="actions"><button>승인 요청 / 저장</button></div>')+'</div></div>'
+            body=card("캠페인 작성",selector)+form(u,"/campaign/new",compose).replace('method="post"','method="post" enctype="multipart/form-data"',1)+body
         else:body=notice("광고주를 먼저 등록하세요.")+body
     return layout("캠페인 관리","광고주별 게시글 작성·대상 선택·예약",body,u,"/campaigns")
 def campaign(c,u,id):
@@ -144,6 +147,7 @@ def campaign(c,u,id):
     adv=scope(c,"advertisers",x["advertiser"],u["org"])
     jj=rows(c,"SELECT j.*,t.name,t.evidence,t.platform,ac.label account_name FROM jobs j JOIN channels t ON t.id=j.channel JOIN accounts ac ON ac.id=t.account WHERE j.campaign=? AND j.org=?",(id,u["org"]))
     body=card("게시글 검토",f'<p class="sub">{h(adv["name"])} · {h(stamp(x["scheduled"]))} KST · {("실제 외부 게시" if x["mode"]=="live" else "모의 발행")}</p><h3>{h(x["title"])}</h3><div class="body-preview">{h(x["body"])}</div>'+table(["대상","발행 계정","플랫폼","권한 근거","상태","결과"],[[h(j["name"]),h(j["account_name"]),h(PLATS[j["platform"]]),h(j["evidence"]),tag(j["status"]),h(j["result"])] for j in jj]))
+    body+=card("첨부 사진",'<div class="photo-preview">'+''.join(f'<img alt="첨부 사진" src="/campaign/image?id={id}&amp;pos={im["position"]}">' for im in rows(c,"SELECT position FROM campaign_images WHERE campaign=? ORDER BY position",(id,)))+'</div>')
     if x["state"]=="draft" and u["role"]=="admin":
         body+=card("관리자 최종 승인",notice("대상·문구·일시·권한을 확인하세요. 모의 발행은 외부에 글을 올리지 않습니다.")+form(u,"/campaign/approve",hidden("id",id)+'<div class="checkrow"><input type="checkbox" name="confirm" value="yes" required><label>위 콘텐츠와 대상에 대한 발행을 승인합니다.</label></div><div class="actions"><button>승인 및 예약</button></div>'))
     if x["state"] in ("draft","approved") and u["role"]=="admin":
@@ -176,7 +180,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options","nosniff")
         self.send_header("X-Frame-Options","DENY")
         self.send_header("Referrer-Policy","same-origin")
-        self.send_header("Content-Security-Policy","default-src 'self'; style-src 'self'; form-action 'self' https://nid.naver.com; frame-ancestors 'none'; base-uri 'none'; object-src 'none'")
+        self.send_header("Content-Security-Policy","default-src 'self'; img-src 'self' blob:; style-src 'self'; form-action 'self' https://nid.naver.com; frame-ancestors 'none'; base-uri 'none'; object-src 'none'")
         for k,v in headers:self.send_header(k,v)
         self.end_headers()
         self.wfile.write(body)
@@ -220,6 +224,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.host_ok():return self.out("Forbidden",403)
         p=urlparse(self.path);q=parse_qs(p.query);path=p.path
         try:
+            if path=="/editor.js":return self.out((STATIC/"editor.js").read_bytes(),typ="application/javascript; charset=utf-8")
             if path=="/style.css":return self.out((STATIC/"style.css").read_bytes(),typ="text/css; charset=utf-8")
             if path=="/favicon.ico":return self.out("",404)
             with db() as c:
@@ -229,6 +234,11 @@ class Handler(BaseHTTPRequestHandler):
                     require(("platform",),u)
                     return self.out(dashboard(c,u))
                 if path!="/profile":u=self.operating_user(c,u)
+                if path=="/campaign/image":
+                    cid=int(q.get("id",["0"])[0]);scope(c,"campaigns",cid,u["org"])
+                    im=one(c,"SELECT mime,data FROM campaign_images WHERE campaign=? AND position=?",(cid,int(q.get("pos",["0"])[0])))
+                    if not im:return self.out("Not found",404)
+                    return self.out(im["data"],typ=im["mime"])
                 if path=="/oauth/naver":
                     require(("admin",),u)
                     state=q.get("state",[""])[0]
@@ -281,10 +291,27 @@ class Handler(BaseHTTPRequestHandler):
             return self.out(layout("접근 요청 차단","",notice("정상적인 접속 주소에서 다시 시도해 주세요. 브라우저 주소창에서 프로그램을 다시 열어 주세요.","bad")+'<a href="/">처음 화면으로 돌아가기</a>'),403)
         try:
             n=int(self.headers.get("Content-Length","0"))
-            if n<0 or n>150000:raise ValueError("요청 크기 제한")
-            if not self.headers.get("Content-Type","").startswith("application/x-www-form-urlencoded"):raise ValueError("지원하지 않는 양식")
-            f=parse_qs(self.rfile.read(n).decode("utf-8"),keep_blank_values=True)
-            p=urlparse(self.path).path
+            p=urlparse(self.path).path; ct=self.headers.get("Content-Type",""); images=[]
+            if p=="/campaign/new" and ct.startswith("multipart/form-data"):
+                if not 0<n<=31*1024*1024:raise ValueError("사진 합계 30MB 제한")
+                msg=BytesParser(policy=email_policy).parsebytes(b"Content-Type: "+ct.encode()+b"\r\nMIME-Version: 1.0\r\n\r\n"+self.rfile.read(n));f={}
+                for part in msg.iter_parts():
+                    name=part.get_param("name",header="content-disposition"); raw=part.get_payload(decode=True) or b""
+                    if name=="photos":
+                        if not raw:continue
+                        if len(images)>=30 or sum(len(x[1]) for x in images)+len(raw)>30*1024*1024:raise ValueError("사진 최대 30장, 합계 30MB")
+                        try:
+                            with Image.open(io.BytesIO(raw)) as im:
+                                if im.format not in ("JPEG","PNG") or im.width*im.height>20000000:raise ValueError()
+                                im.verify()
+                                mime="image/jpeg" if im.format=="JPEG" else "image/png"
+                        except Exception:raise ValueError("정상 JPG/PNG 사진만 허용합니다 (최대 2천만 픽셀).")
+                        images.append((mime,raw))
+                    elif name:f.setdefault(name,[]).append(raw.decode("utf-8"))
+            else:
+                if n<0 or n>150000:raise ValueError("요청 크기 제한")
+                if not ct.startswith("application/x-www-form-urlencoded"):raise ValueError("지원하지 않는 양식")
+                f=parse_qs(self.rfile.read(n).decode("utf-8"),keep_blank_values=True)
             with db() as c:
                 if p=="/setup":
                     if PUBLIC:raise PermissionError("서버의 CLI 초기 설정이 필요합니다.")
@@ -299,7 +326,7 @@ class Handler(BaseHTTPRequestHandler):
                         if len(LOGIN_TRIES)>=30:return self.out(self.login_screen("로그인 요청이 많습니다. 잠시 후 다시 시도하세요."),429)
                         LOGIN_TRIES.append(now())
                     time.sleep(.5)
-                    username=value(f,"username");pw=value(f,"password")
+                    username=value(f,"username").strip();pw=value(f,"password")
                     u=one(c,"SELECT * FROM users WHERE username=? AND active=1",(username,))
                     if not u or len(pw)>128 or not verify_password(pw,u["passhash"]):return self.out(self.login_screen("로그인 정보가 올바르지 않습니다."),401)
                     if u["role"]!="platform" and not one(c,"SELECT id FROM orgs WHERE id=? AND active=1",(u["org"],)):return self.out(self.login_screen("대행사 계정이 중지되었습니다."),403)
@@ -344,6 +371,7 @@ class Handler(BaseHTTPRequestHandler):
                         t=scope(c,"channels",tid,oid)
                         a=scope(c,"accounts",t["account"],oid)
                         if not t["active"] or not a["active"] or t["advertiser"]!=adv["id"]:raise PermissionError("해당 광고주에 등록된 활성 채널만 선택할 수 있습니다.")
+                        if images and t["platform"]!="cafe":raise ValueError("사진은 카페 채널만 지원합니다.")
                         key=(t["platform"],t["external"],t["menu"])
                         if key in seen:raise ValueError("동일 게시판은 한 번만 선택하세요.")
                         seen.add(key)
@@ -353,6 +381,7 @@ class Handler(BaseHTTPRequestHandler):
                     if mode not in ("test","live"):raise ValueError("모드 확인")
                     c.execute("INSERT INTO campaigns(org,advertiser,title,body,scheduled,mode,creator,created) VALUES(?,?,?,?,?,?,?,?)",(oid,adv["id"],title,body,when,mode,u["id"],now()))
                     cid=c.execute("SELECT last_insert_rowid()").fetchone()[0];fp=digest(title.strip()+"\n"+body.strip())
+                    c.executemany("INSERT INTO campaign_images(campaign,position,mime,data) VALUES(?,?,?,?)",[(cid,i,m,d) for i,(m,d) in enumerate(images)])
                     c.executemany("INSERT INTO jobs(org,campaign,channel,fingerprint) VALUES(?,?,?,?)",[(oid,cid,t,fp) for t in channels])
                     audit(c,u,"캠페인 작성",cid)
                     c.commit();return self.redirect(f"/campaign?id={cid}")
@@ -436,6 +465,39 @@ def scheduler():
             # Never dump credentials or remote URLs into logs.
             print("Scheduler error; inspect database state.",flush=True);busy=False
         time.sleep(1 if busy else 4)
+def recover_platform_admin():
+    # Operator-only recovery via Railway environment, never an HTTP endpoint.
+    request=os.environ.get("METAX_ADMIN_RESET_ID", "")
+    if not request:return
+    if not CLOUD:raise SystemExit("Admin reset requires Railway environment.")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{8,80}",request):raise SystemExit("Invalid admin reset ID.")
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        c.execute("CREATE TABLE IF NOT EXISTS admin_recovery(id TEXT PRIMARY KEY, applied INTEGER NOT NULL)")
+        if one(c,"SELECT id FROM admin_recovery WHERE id=?",(request,)):
+            print("METAX V1.5.1: recovery ID already used; use a new ID.",flush=True)
+            return
+        username=os.environ.get("METAX_BOOTSTRAP_USER", "metaxadmin")
+        pw=os.environ.get("METAX_BOOTSTRAP_PASSWORD", "")
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{3,50}",username):raise SystemExit("Invalid recovery username.")
+        if not 12<=len(pw)<=128:raise SystemExit("Recovery password must be 12–128 characters.")
+        u=one(c,"SELECT * FROM users WHERE username=? AND role='platform'",(username,))
+        if not u:
+            candidates=rows(c,"SELECT * FROM users WHERE role='platform'")
+            if len(candidates)!=1 or one(c,"SELECT id FROM users WHERE username=?",(username,)):
+                raise SystemExit("Recovery target ambiguous or username already occupied.")
+            u=candidates[0]
+            c.execute("UPDATE users SET username=? WHERE id=?",(username,u["id"]))
+        c.execute("UPDATE users SET passhash=?,active=1 WHERE id=?",(password_hash(pw),u["id"]))
+        c.execute("DELETE FROM sessions WHERE user=?",(u["id"],))
+        audit(c,u,"Platform administrator recovery","Operator-authorized password reset")
+        c.execute("INSERT INTO admin_recovery VALUES(?,?)",(request,now()))
+    with db() as c:
+        check=one(c,"SELECT * FROM users WHERE username=? AND role='platform' AND active=1",(username,))
+        if not check or not verify_password(pw,check["passhash"]):raise SystemExit("Recovery verification failed.")
+    print("METAX V1.5.1: administrator credential verification PASS",flush=True)
+    print("Platform administrator recovery applied. Remove reset ID and bootstrap password from Railway Variables.",flush=True)
+
 def main():
     if CLOUD and (not PUBLIC or os.environ.get("METAX_DATA") != "/data" or not os.path.ismount("/data")):
         raise SystemExit("Railway requires HTTPS public domain and persistent volume mounted at /data.")
@@ -453,10 +515,12 @@ def main():
             c.execute("BEGIN IMMEDIATE")
             if CLOUD and not one(c,"SELECT id FROM users LIMIT 1"):
                 pw=os.environ.get("METAX_BOOTSTRAP_PASSWORD", "")
-                if len(pw)<16: raise SystemExit("Set METAX_BOOTSTRAP_PASSWORD (16+ characters).")
+                if not 12<=len(pw)<=128: raise SystemExit("Set METAX_BOOTSTRAP_PASSWORD (12–128 characters).")
                 new_user(c,None,os.environ.get("METAX_BOOTSTRAP_USER","metaxadmin"),pw,"platform")
             if not one(c,"SELECT id FROM users WHERE role='platform' LIMIT 1"):
                 raise SystemExit("Run python app.py --init-admin before enabling public HTTPS mode.")
+    print("METAX V1.5.1 starting",flush=True)
+    recover_platform_admin()
     server=ThreadingHTTPServer(("0.0.0.0" if CLOUD else "127.0.0.1",PORT),Handler)
     print(f"METAX Community Studio: {BASE}\nLocal data: {ROOT}\nKeep this window open for reservations.",flush=True)
     threading.Thread(target=scheduler,daemon=True).start()
