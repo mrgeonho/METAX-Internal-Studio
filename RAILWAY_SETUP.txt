@@ -1,0 +1,9 @@
+Railway pilot deployment (single replica, SQLite persistent volume, not PostgreSQL).
+1. Attach a volume to the existing service, mount path /data.
+2. Generate a public HTTPS domain in Settings > Networking.
+3. Set METAX_DATA=/data and METAX_BASE_URL=https://YOUR-GENERATED-DOMAIN (no trailing path).
+4. Set METAX_BOOTSTRAP_USER=metaxadmin and METAX_BOOTSTRAP_PASSWORD to a unique 16+ character password in Railway Variables only.
+5. Keep one replica, disable serverless sleeping, deploy Dockerfile from main.
+6. Log in, remove METAX_BOOTSTRAP_PASSWORD from variables and redeploy. Back up data.db and vault.key securely together. Never upload these to GitHub.
+7. Test in demo/test mode before any live publishing. Do not expose real credentials until independent security review.
+No automatic migration from local data. Do not run local and cloud live schedules simultaneously.
