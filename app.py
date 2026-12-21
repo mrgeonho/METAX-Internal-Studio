@@ -34,7 +34,7 @@ def layout(title,description,body,user=None,active="",msg=""):
         if isinstance(user,dict) and user.get("is_platform",False):links.append(("/agencies","▦","대행사 관리"))
         links.append(("/profile","◎","내 계정"))
         def nav(i):return f'<a href="{i[0]}" class="{"active" if i[0]==active else ""}"><span class="ico">{i[1]}</span>{i[2]}</a>'
-        content='<div class="shell"><aside class="sidebar">'+brand+'<nav class="nav">'+''.join(map(nav,links))+'</nav><div class="sidebottom">META X MARKETING<br>Internal Studio · V1.4.2<br>공식 API 기반 운영</div></aside><main class="main"><header class="topbar"><div class="heading"><h1>'+h(title)+'</h1><p>'+h(description)+'</p></div><div class="account"><span class="chip green">'+h(user["orgname"] or "METAX 총괄")+'</span><span>'+h(user["username"])+' · '+h("총괄 관리자" if isinstance(user,dict) and user.get("is_platform") else ROLES[user["role"]])+'</span>'+form(user,"/logout",'<button class="secondary">로그아웃</button>')+'</div></header>'+notice(msg,"warn")+body+'<p class="foot">METAX Community Studio · 예약 시간 KST · 비공식 매크로/자동 가입 미지원</p></main></div>'
+        content='<div class="shell"><aside class="sidebar">'+brand+'<nav class="nav">'+''.join(map(nav,links))+'</nav><div class="sidebottom">META X MARKETING<br>Internal Studio · V1.4<br>공식 API 기반 운영</div></aside><main class="main"><header class="topbar"><div class="heading"><h1>'+h(title)+'</h1><p>'+h(description)+'</p></div><div class="account"><span class="chip green">'+h(user["orgname"] or "METAX 총괄")+'</span><span>'+h(user["username"])+' · '+h("총괄 관리자" if isinstance(user,dict) and user.get("is_platform") else ROLES[user["role"]])+'</span>'+form(user,"/logout",'<button class="secondary">로그아웃</button>')+'</div></header>'+notice(msg,"warn")+body+'<p class="foot">METAX Community Studio · 예약 시간 KST · 비공식 매크로/자동 가입 미지원</p></main></div>'
     return '<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+h(title)+' | METAX</title><link rel="stylesheet" href="/style.css"></head><body>'+content+'</body></html>'
 def hidden(k,v):return f'<input type="hidden" name="{h(k)}" value="{h(v)}">'
 def form(u,url,body):return '<form method="post" action="'+h(url)+'">'+hidden("csrf",u["csrf"])+body+'</form>'
@@ -299,7 +299,7 @@ class Handler(BaseHTTPRequestHandler):
                         if len(LOGIN_TRIES)>=30:return self.out(self.login_screen("로그인 요청이 많습니다. 잠시 후 다시 시도하세요."),429)
                         LOGIN_TRIES.append(now())
                     time.sleep(.5)
-                    username=value(f,"username").strip();pw=value(f,"password")
+                    username=value(f,"username");pw=value(f,"password")
                     u=one(c,"SELECT * FROM users WHERE username=? AND active=1",(username,))
                     if not u or len(pw)>128 or not verify_password(pw,u["passhash"]):return self.out(self.login_screen("로그인 정보가 올바르지 않습니다."),401)
                     if u["role"]!="platform" and not one(c,"SELECT id FROM orgs WHERE id=? AND active=1",(u["org"],)):return self.out(self.login_screen("대행사 계정이 중지되었습니다."),403)
@@ -436,39 +436,6 @@ def scheduler():
             # Never dump credentials or remote URLs into logs.
             print("Scheduler error; inspect database state.",flush=True);busy=False
         time.sleep(1 if busy else 4)
-def recover_platform_admin():
-    # Operator-only recovery via Railway environment, never an HTTP endpoint.
-    request=os.environ.get("METAX_ADMIN_RESET_ID", "")
-    if not request:return
-    if not CLOUD:raise SystemExit("Admin reset requires Railway environment.")
-    if not re.fullmatch(r"[A-Za-z0-9_-]{8,80}",request):raise SystemExit("Invalid admin reset ID.")
-    with db() as c:
-        c.execute("BEGIN IMMEDIATE")
-        c.execute("CREATE TABLE IF NOT EXISTS admin_recovery(id TEXT PRIMARY KEY, applied INTEGER NOT NULL)")
-        if one(c,"SELECT id FROM admin_recovery WHERE id=?",(request,)):
-            print("METAX V1.4.2: recovery ID already used; use a new ID.",flush=True)
-            return
-        username=os.environ.get("METAX_BOOTSTRAP_USER", "metaxadmin")
-        pw=os.environ.get("METAX_BOOTSTRAP_PASSWORD", "")
-        if not re.fullmatch(r"[A-Za-z0-9_.-]{3,50}",username):raise SystemExit("Invalid recovery username.")
-        if not 12<=len(pw)<=128:raise SystemExit("Recovery password must be 12–128 characters.")
-        u=one(c,"SELECT * FROM users WHERE username=? AND role='platform'",(username,))
-        if not u:
-            candidates=rows(c,"SELECT * FROM users WHERE role='platform'")
-            if len(candidates)!=1 or one(c,"SELECT id FROM users WHERE username=?",(username,)):
-                raise SystemExit("Recovery target ambiguous or username already occupied.")
-            u=candidates[0]
-            c.execute("UPDATE users SET username=? WHERE id=?",(username,u["id"]))
-        c.execute("UPDATE users SET passhash=?,active=1 WHERE id=?",(password_hash(pw),u["id"]))
-        c.execute("DELETE FROM sessions WHERE user=?",(u["id"],))
-        audit(c,u,"Platform administrator recovery","Operator-authorized password reset")
-        c.execute("INSERT INTO admin_recovery VALUES(?,?)",(request,now()))
-    with db() as c:
-        check=one(c,"SELECT * FROM users WHERE username=? AND role='platform' AND active=1",(username,))
-        if not check or not verify_password(pw,check["passhash"]):raise SystemExit("Recovery verification failed.")
-    print("METAX V1.4.2: administrator credential verification PASS",flush=True)
-    print("Platform administrator recovery applied. Remove reset ID and bootstrap password from Railway Variables.",flush=True)
-
 def main():
     if CLOUD and (not PUBLIC or os.environ.get("METAX_DATA") != "/data" or not os.path.ismount("/data")):
         raise SystemExit("Railway requires HTTPS public domain and persistent volume mounted at /data.")
@@ -486,12 +453,10 @@ def main():
             c.execute("BEGIN IMMEDIATE")
             if CLOUD and not one(c,"SELECT id FROM users LIMIT 1"):
                 pw=os.environ.get("METAX_BOOTSTRAP_PASSWORD", "")
-                if not 12<=len(pw)<=128: raise SystemExit("Set METAX_BOOTSTRAP_PASSWORD (12–128 characters).")
+                if len(pw)<16: raise SystemExit("Set METAX_BOOTSTRAP_PASSWORD (16+ characters).")
                 new_user(c,None,os.environ.get("METAX_BOOTSTRAP_USER","metaxadmin"),pw,"platform")
             if not one(c,"SELECT id FROM users WHERE role='platform' LIMIT 1"):
                 raise SystemExit("Run python app.py --init-admin before enabling public HTTPS mode.")
-    print("METAX V1.4.2 starting",flush=True)
-    recover_platform_admin()
     server=ThreadingHTTPServer(("0.0.0.0" if CLOUD else "127.0.0.1",PORT),Handler)
     print(f"METAX Community Studio: {BASE}\nLocal data: {ROOT}\nKeep this window open for reservations.",flush=True)
     threading.Thread(target=scheduler,daemon=True).start()

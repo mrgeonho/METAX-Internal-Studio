@@ -1,0 +1,10 @@
+# Replace placeholder with your own DNS-mapped hostname.
+# Run the app with matching METAX_BASE_URL=https://community.example.com
+# Do not expose port 8770 to the internet.
+community.example.com {
+    reverse_proxy 127.0.0.1:8770
+    header {
+        -Server
+        Strict-Transport-Security "max-age=31536000"
+    }
+}
